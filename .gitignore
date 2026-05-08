@@ -1,0 +1,10 @@
+config.json
+placements.db
+gmail-token.json
+logs/
+drafts/
+intel/
+*.pyc
+__pycache__/
+.venv/
+venv/
