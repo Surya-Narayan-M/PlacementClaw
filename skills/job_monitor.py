@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 PlacementClaw — Job Monitor
-Triggered by: openclaw cron every 2 hours
+Triggered by: openclaw cron (daily)
 Reads: USER.md (student profile), config.json
 Writes: jobs_seen table (SQLite), pending_jobs table (SQLite)
-Sends: Telegram Message 1 for each passing job
+Sends: Telegram Message 1 for top-ranked jobs only
 Exits: 0 on success, 1 on failure
 """
 
@@ -31,6 +31,10 @@ from shared.telegram import send_message
 
 LOG = None
 ARGS = None
+
+MAX_ALERTS_PER_RUN = 4
+MIN_RELEVANCE_SCORE = 50
+JD_ENRICH_LIMIT = 40
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
@@ -76,6 +80,50 @@ def _tokenize(text: str) -> set:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+def _escape_markdown(value: str) -> str:
+    """Escape Telegram Markdown special chars in a string."""
+    if not value:
+        return ""
+    return re.sub(r"([_\*\[\]\(\)`])", r"\\\1", value)
+
+
+def _normalize_url(href: str, base: str) -> str:
+    """Normalize a possibly relative URL against a base domain."""
+    if not href:
+        return ""
+    href = href.strip()
+    if href.startswith("http://") or href.startswith("https://"):
+        return href
+    if href.startswith("/"):
+        return f"{base}{href}"
+    return f"{base}/{href}"
+
+
+def _pick_detail_link(card, patterns: list[str]) -> str:
+    """Pick the first anchor href that matches one of the patterns."""
+    for anchor in card.select("a[href]"):
+        href = anchor.get("href", "")
+        if any(pattern in href for pattern in patterns):
+            return href
+    return ""
+
+
+def _dedupe_list(values: list[str]) -> list[str]:
+    """Return list with order-preserving de-duplication."""
+    seen = set()
+    output = []
+    for value in values:
+        normalized = value.strip()
+        if not normalized:
+            continue
+        key = normalized.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        output.append(normalized)
+    return output
+
+
 def _parse_stipend(value: str) -> int:
     """Parse stipend amount from text. Returns int; returns 0 on failure."""
     digits = re.findall(r"\d+", value or "")
@@ -88,6 +136,16 @@ def _parse_deadline(value: str) -> datetime | None:
     """Parse a deadline date. Returns datetime or None; returns None on failure."""
     if not value:
         return None
+
+
+def _build_resume_keywords(profile: dict) -> list[str]:
+    """Merge profile keywords into a single list."""
+    combined = []
+    combined.extend(profile.get("resume_keywords", []) or [])
+    combined.extend(profile.get("strong_skills", []) or [])
+    combined.extend(profile.get("familiar_skills", []) or [])
+    combined.extend(profile.get("target_roles", []) or [])
+    return _dedupe_list(combined)
     try:
         return datetime.strptime(value.strip(), "%d %b %Y")
     except Exception:
@@ -193,7 +251,13 @@ def scrape_internshala(role_keyword: str, config: dict) -> list[dict]:
                 link = card.select_one("a.view_detail_button")
                 jd_url = ""
                 if link and link.get("href"):
-                    jd_url = "https://internshala.com" + link.get("href")
+                    jd_url = _normalize_url(link.get("href"), "https://internshala.com")
+                if not jd_url:
+                    fallback = _pick_detail_link(card, ["/internship/", "/internships/"])
+                    jd_url = _normalize_url(fallback, "https://internshala.com")
+
+                if not jd_url:
+                    jd_url = f"https://internshala.com/internships/keywords-{keyword}"
 
                 jobs.append(
                     {
@@ -263,8 +327,14 @@ def scrape_unstop(role_keyword: str, config: dict) -> list[dict]:
                 )
                 link = card.select_one("a")
                 jd_url = link.get("href") if link and link.get("href") else ""
-                if jd_url.startswith("/"):
-                    jd_url = "https://unstop.com" + jd_url
+                if not jd_url:
+                    jd_url = _pick_detail_link(
+                        card,
+                        ["/internships/", "/opportunity/", "/competition/", "/jobs/"],
+                    )
+                jd_url = _normalize_url(jd_url, "https://unstop.com")
+                if not jd_url:
+                    jd_url = f"https://unstop.com/internships?search={query}"
 
                 jobs.append(
                     {
@@ -352,19 +422,111 @@ def soft_filter(job: dict, profile: dict) -> list[str]:
     return flags
 
 
-def compute_relevance_score(jd_text: str, resume_keywords: list[str]) -> int:
+def compute_relevance_score(text: str, resume_keywords: list[str]) -> int:
     """
-    Deterministic score 0-100. Overlap between JD tokens and resume keywords.
+    Deterministic score 0-100. Overlap between tokens and resume keywords.
     Returns int score; returns 0 on empty input.
     """
-    if not jd_text:
+    if not text:
         return 0
-    tokens = _tokenize(jd_text)
+    tokens = _tokenize(text)
     keywords = {k.lower() for k in resume_keywords if k}
     if not keywords:
         return 0
     overlap = len(tokens & keywords)
     return min(100, int((overlap / max(1, len(keywords))) * 100))
+
+
+def _role_match_bonus(title: str, target_roles: list[str]) -> int:
+    """Return bonus points for role match in title."""
+    title_lower = (title or "").lower()
+    for role in target_roles:
+        role_lower = role.lower()
+        if role_lower and role_lower in title_lower:
+            return 20
+    return 0
+
+
+def _location_bonus(location: str, profile: dict) -> int:
+    """Return bonus points for preferred/open locations."""
+    location_lower = (location or "").lower()
+    if not location_lower:
+        return 0
+    preferred = [loc.lower() for loc in profile.get("preferred_locations", [])]
+    open_to = [loc.lower() for loc in profile.get("open_to_locations", [])]
+    if any(loc in location_lower for loc in preferred):
+        return 10
+    if any(loc in location_lower for loc in open_to):
+        return 5
+    return 0
+
+
+def _stipend_bonus(stipend: str, profile: dict) -> int:
+    """Return bonus points based on stipend thresholds."""
+    amount = _parse_stipend(stipend)
+    if not amount:
+        return 0
+    if amount >= profile.get("preferred_stipend", 0):
+        return 10
+    if amount >= profile.get("min_stipend", 0):
+        return 5
+    return 0
+
+
+def score_job(job: dict, profile: dict, resume_keywords: list[str]) -> int:
+    """Compute a composite relevance score for ranking."""
+    combined_text = " ".join(
+        [
+            job.get("role", ""),
+            job.get("company", ""),
+            job.get("location", ""),
+            job.get("jd_text", ""),
+        ]
+    )
+    base = compute_relevance_score(combined_text, resume_keywords)
+    base += _role_match_bonus(job.get("role", ""), profile.get("target_roles", []))
+    base += _location_bonus(job.get("location", ""), profile)
+    base += _stipend_bonus(job.get("stipend", ""), profile)
+    return min(100, base)
+
+
+def _extract_jd_text(url: str, platform: str) -> str:
+    """Fetch and extract job description text from a detail page."""
+    if not url:
+        return ""
+    response = _fetch_page(url)
+    if response is None:
+        return ""
+    soup = BeautifulSoup(response.text, "html.parser")
+    selectors = []
+    if platform == "internshala":
+        selectors = [
+            "div.internship_details",
+            "div#internship_details",
+            "div.text-container",
+            "div.about_company_text_container",
+        ]
+    elif platform == "unstop":
+        selectors = [
+            "div.opp-detail__content",
+            "section.opp-details",
+            "div.opportunity__content",
+            "div#opportunity",
+        ]
+
+    chunks = []
+    for selector in selectors:
+        node = soup.select_one(selector)
+        if node:
+            text = _clean_text(node.get_text(" ", strip=True))
+            if text:
+                chunks.append(text)
+
+    if not chunks:
+        body = soup.body.get_text(" ", strip=True) if soup.body else ""
+        chunks.append(_clean_text(body))
+
+    return _clean_text(" ".join(chunks))[:4000]
 
 
 def _pick_quick_prep(jd_text: str, profile: dict) -> tuple[str, str]:
@@ -403,6 +565,8 @@ def build_message1(job: dict, warning_flags: list[str], relevance: int) -> str:
     profile = load_profile()
     tech_stack, matching_skill = _pick_quick_prep(job.get("jd_text", ""), profile)
 
+    safe_url = _escape_markdown(jd_url)
+    apply_line = f"🔗 Apply here: {safe_url}" if jd_url else "🔗 Apply here: link unavailable"
     message = (
         f"🏢 *{company}* — {role}\n"
         f"📍 {location} | 💰 {stipend} | ⏰ Deadline: {deadline}\n"
@@ -412,7 +576,7 @@ def build_message1(job: dict, warning_flags: list[str], relevance: int) -> str:
         f"• Research {company} interview patterns on GFG\n"
         f"• Prepare for {tech_stack} questions based on JD\n"
         f"• Review your {matching_skill} projects\n\n"
-        f"🔗 Apply here: {jd_url}"
+        f"{apply_line}"
     )
 
     return message[:4096]
@@ -513,6 +677,7 @@ def main():
     try:
         config = load_config()
         profile = load_profile()
+        resume_keywords = _build_resume_keywords(profile)
         LOG.info("PROFILE", f"Target roles: {', '.join(profile.get('target_roles', []))}")
 
         conn = get_conn(WORKSPACE)
@@ -520,6 +685,7 @@ def main():
 
         total_alerts = 0
         total_skipped = 0
+        candidates = []
 
         for role in profile.get("target_roles", []):
             jobs = []
@@ -541,13 +707,53 @@ def main():
                     continue
 
                 warnings = soft_filter(job, profile)
-                relevance = compute_relevance_score(job.get("jd_text", ""), profile.get("resume_keywords", []))
+                job["warning_flags"] = warnings
+                job["job_hash"] = job_hash
+                job["relevance"] = score_job(job, profile, resume_keywords)
+                candidates.append(job)
 
-                send_job_alert(job, warnings, relevance, config, conn)
-                _record_seen(conn, job_hash, "passed", "")
-                total_alerts += 1
+        if not candidates:
+            LOG.info("DONE", "No new candidates found")
+            sys.exit(0)
 
-        LOG.info("DONE", f"Alerts sent: {total_alerts}, skipped: {total_skipped}")
+        candidates.sort(key=lambda item: item.get("relevance", 0), reverse=True)
+
+        for job in candidates[:JD_ENRICH_LIMIT]:
+            if job.get("jd_text"):
+                continue
+            jd_text = _extract_jd_text(job.get("jd_url", ""), job.get("platform", ""))
+            if jd_text:
+                job["jd_text"] = jd_text
+                job["relevance"] = score_job(job, profile, resume_keywords)
+
+        candidates.sort(key=lambda item: item.get("relevance", 0), reverse=True)
+
+        min_relevance = int(config.get("min_relevance_score", MIN_RELEVANCE_SCORE))
+        max_alerts = int(config.get("max_job_alerts", MAX_ALERTS_PER_RUN))
+
+        eligible = [job for job in candidates if job.get("relevance", 0) >= min_relevance]
+        selected = eligible[:max_alerts]
+        selected_hashes = {job.get("job_hash", "") for job in selected}
+        eligible_hashes = {job.get("job_hash", "") for job in eligible}
+
+        for job in selected:
+            send_job_alert(job, job.get("warning_flags", []), job.get("relevance", 0), config, conn)
+            _record_seen(conn, job.get("job_hash", ""), "passed", "")
+            total_alerts += 1
+
+        for job in candidates:
+            if job.get("job_hash", "") in selected_hashes:
+                continue
+            reason = "low_relevance"
+            if job.get("job_hash", "") in eligible_hashes:
+                reason = "ranked_out"
+            _record_seen(conn, job.get("job_hash", ""), "rank_filtered", reason)
+            total_skipped += 1
+
+        LOG.info(
+            "DONE",
+            f"Alerts sent: {total_alerts}, ranked_out: {len(eligible) - len(selected)}, skipped: {total_skipped}",
+        )
         sys.exit(0)
     except KeyboardInterrupt:
         LOG.info("INTERRUPTED", "Ctrl+C received, exiting cleanly")

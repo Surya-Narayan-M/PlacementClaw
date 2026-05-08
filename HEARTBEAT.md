@@ -9,7 +9,7 @@ Check these in order. Stop and alert on the first issue found.
 2. Check: ~/.openclaw/workspace/placements.db exists and is readable.
    - If missing, alert: "⚠️ placements.db missing. Run python scripts/init_db.py"
 
-3. Check: curl -s http://localhost:11434/api/tags | grep -q "qwen"
-   - If Ollama is not responding, alert: "⚠️ Ollama unreachable. Start with: ollama serve"
+3. Run: openclaw health
+   - If the health report shows any LLM/provider error, alert: "⚠️ LLM provider unreachable. Check OpenClaw config and provider status."
 
 4. If all clear: reply HEARTBEAT_OK

@@ -12,10 +12,10 @@ All skills are in: ~/.openclaw/workspace/skills/
 
 | Script | Trigger | What it does |
 |---|---|---|
-| job_monitor.py | Every 2h via cron | Scrape Internshala + Unstop, filter, send Telegram alerts |
+| job_monitor.py | Daily via cron | Scrape Internshala + Unstop, filter, send Telegram alerts |
 | intel_builder.py {company} | On-demand after job alert | Build company intel dossier from GFG, Ambitionbox, Reddit |
 | app_drafter.py {job_id} | On-demand after Apply tap | Generate cover letter PDF and .md |
-| gmail_watcher.py | Every 6h via cron | Poll Gmail for replies, update SQLite status |
+| gmail_watcher.py | Daily via cron | Poll Gmail for replies, update SQLite status |
 | ghost_detector.py | Daily 09:00 IST via cron | Flag ghosted apps, send follow-up drafts |
 | weekly_digest.py | Sunday 09:00 IST via cron | Generate analytics report from SQLite |
 

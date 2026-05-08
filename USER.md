@@ -3,21 +3,21 @@
 ---
 
 ## Personal Information
-Name: [Your Name]
-Email: [your.email@gmail.com]
-Phone: [+91 XXXXXXXXXX]
-LinkedIn: [linkedin.com/in/yourprofile]
-GitHub: [github.com/yourprofile]
+Name: Arjun Mehta
+Email: arjun.mehta.dev@gmail.com
+Phone: +91 98765 43210
+LinkedIn: linkedin.com/in/arjun-mehta-dev
+GitHub: github.com/arjunmehta-dev
 
 ---
 
 ## Academic Background
 Degree: B.Tech
 Branch: Computer Science and Engineering
-College: [Your College]
-CGPA: [X.X / 10]
-Graduation Year: [YYYY]
-Current Year: [Xth Year]
+College: Sardar Vallabhbhai National Institute of Technology, Surat (SVNIT)
+CGPA: 8.6 / 10
+Graduation Year: 2027
+Current Year: 3rd Year
 
 ---
 
@@ -28,9 +28,10 @@ Looking For: Internship
 
 ### Target Roles
 # Each line becomes one search keyword on Internshala and Unstop
+- Backend Developer Intern
+- Python Backend Intern
 - Software Engineer Intern
-- Backend Developer
-- Python Developer
+- Data Engineering Intern
 
 ### Not Interested In
 # Jobs whose title contains any of these strings are hard-skipped silently
@@ -38,26 +39,27 @@ Looking For: Internship
 - Sales
 - Marketing
 - HR
+- Business Development
 
 ---
 
 ## Skills
 
 ### Strong Skills
-Python, Django, REST APIs, PostgreSQL, Git, Linux
+Python, Django, FastAPI, REST APIs, PostgreSQL, SQL, Git, Linux
 
 ### Familiar Skills
-Docker, Redis, AWS basics
+Docker, Redis, AWS basics, Celery, Kafka basics
 
 ### Resume Keywords
 # Used for JD relevance matching
-Python, Django, REST API, PostgreSQL, Git, Linux, Docker, Agile
+Python, FastAPI, Django, REST, PostgreSQL, SQL, Docker, Redis, AWS, Linux, Git, CI/CD, Celery, Kafka, Unit testing
 
 ---
 
 ## Location Preferences
-Preferred Locations: Bangalore, Hyderabad, Remote
-Open To: Chennai, Pune
+Preferred Locations: Bangalore, Hyderabad, Pune, Remote
+Open To: Chennai, Delhi NCR, Mumbai
 
 ---
 
@@ -82,11 +84,11 @@ Preferred Stipend: 30000
 
 ### Dream Companies
 # Always alert even on partial role match — hard filters still apply
-Google, Microsoft, Amazon, Flipkart, Zomato, Swiggy, Razorpay, Zepto
+Google, Microsoft, Amazon, Flipkart, Zomato, Swiggy, Razorpay, Zepto, Atlassian
 
 ### Blacklisted Companies
 # Never alert — hard skip always
-XYZ Corp, ABC Solutions
+XYZ Corp, ABC Solutions, Example Infotech
 
 ---
 

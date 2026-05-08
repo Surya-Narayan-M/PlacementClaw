@@ -7,6 +7,7 @@ Registers OpenClaw cron jobs for PlacementClaw skills.
 import argparse
 import os
 import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -41,8 +42,23 @@ def _run(cmd: list[str], log: SkillLogger, dry_run: bool) -> None:
         log.dry_run("run command", " ".join(cmd))
         return
 
-    log.info("CMD", " ".join(cmd))
-    subprocess.run(cmd, check=True)
+    resolved = cmd[:]
+    if cmd and cmd[0] == "openclaw":
+        override = os.environ.get("OPENCLAW_BIN")
+        if override:
+            resolved[0] = override
+        else:
+            resolved_bin = shutil.which("openclaw")
+            if not resolved_bin and os.name == "nt":
+                resolved_bin = shutil.which("openclaw.cmd") or shutil.which("openclaw.exe")
+            if not resolved_bin:
+                raise FileNotFoundError(
+                    "openclaw not found in PATH. Set OPENCLAW_BIN or ensure npm global bin is in PATH."
+                )
+            resolved[0] = resolved_bin
+
+    log.info("CMD", " ".join(resolved))
+    subprocess.run(resolved, check=True)
 
 
 def main() -> None:
@@ -62,7 +78,7 @@ def main() -> None:
                 "--name",
                 "placementclaw-job-monitor",
                 "--every",
-                "2h",
+                "24h",
                 "--session",
                 "isolated",
                 "--message",
@@ -78,7 +94,7 @@ def main() -> None:
                 "--name",
                 "placementclaw-gmail-watcher",
                 "--every",
-                "6h",
+                "24h",
                 "--session",
                 "isolated",
                 "--message",
